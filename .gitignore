@@ -1,0 +1,16 @@
+# Local TLS certs for the dev HTTPS server — do not publish
+cert.pem
+key.pem
+
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Test artifacts
+test-*.png
+*.local

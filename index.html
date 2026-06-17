@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"/>
+  <title>Label Scanner</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:#000;color:#fff;font-family:system-ui,sans-serif;
+         display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+
+    /* Header */
+    #hdr{display:flex;align-items:center;gap:10px;padding:10px 14px;
+         background:#111;border-bottom:1px solid #1e1e1e;flex-shrink:0}
+    #hdr h1{font-size:.95rem;font-weight:700}
+
+    /* Viewfinder */
+    #vf{position:relative;flex:1;overflow:hidden;background:#000;touch-action:none}
+    #cv{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+        max-width:100%;max-height:100%}
+    video{display:none}
+
+    /* SVG quad overlay */
+    #quad-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+
+    /* auto-detected label highlight — hidden until label found */
+    #qfill{fill:rgba(34,197,94,.08);opacity:0;transition:opacity .4s}
+    #qline{fill:none;stroke:#22c55e;stroke-width:1.5;vector-effect:non-scaling-stroke;opacity:0;transition:opacity .4s}
+    /* visible when label is detected */
+    #quad-svg.detected #qfill{opacity:1}
+    #quad-svg.detected #qline{opacity:1}
+    /* DONE — hide overlay */
+    #quad-svg.done #qfill,
+    #quad-svg.done #qline{opacity:0}
+    /* MANUAL — blue, always visible */
+    #quad-svg.manual #qfill{opacity:1;fill:rgba(96,165,250,.10)}
+    #quad-svg.manual #qline{opacity:1;stroke:#60a5fa}
+
+    /* Manual drag handles (HTML divs over the video, 0-100 % coords) */
+    #handles{position:absolute;inset:0;display:none;z-index:4}
+    #handles.show{display:block}
+    .hdl{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;
+      border-radius:50%;background:rgba(96,165,250,.45);border:2.5px solid #fff;
+      box-shadow:0 1px 5px rgba(0,0,0,.5);touch-action:none;cursor:grab}
+
+    /* Top badge */
+    #badge{
+      position:absolute;top:10px;left:50%;transform:translateX(-50%);
+      background:rgba(0,0,0,.7);border:1px solid #333;border-radius:20px;
+      padding:5px 16px;font-size:.72rem;font-weight:600;white-space:nowrap;
+      pointer-events:none;transition:.3s;
+    }
+    #badge.found {background:rgba(0,50,10,.9);border-color:#22c55e;color:#4ade80}
+    #badge.manual{background:rgba(0,20,50,.9);border-color:#60a5fa;color:#93c5fd}
+
+    /* Result overlay on the video */
+    #hit-overlay{position:absolute;inset:0;display:none;flex-direction:column;
+      align-items:center;justify-content:center;gap:10px;text-align:center;
+      background:rgba(0,0,0,.82);backdrop-filter:blur(4px);padding:24px;z-index:5}
+    #hit-overlay.show{display:flex;animation:pop .25s ease}
+    @keyframes pop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
+    #ho-check{width:78px;height:78px;border-radius:50%;background:#16a34a;color:#fff;
+      font-size:2.6rem;display:flex;align-items:center;justify-content:center;margin-bottom:6px;
+      box-shadow:0 0 0 9px rgba(22,163,74,.22)}
+    #hit-overlay.unknown #ho-check{background:#d97706;box-shadow:0 0 0 9px rgba(217,119,6,.22)}
+    #ho-carrier{font-size:1.15rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#86efac}
+    #hit-overlay.unknown #ho-carrier{color:#fcd34d}
+    #ho-id{font-size:2.4rem;font-weight:900;color:#fff;word-break:break-all;line-height:1.15;max-width:94%}
+    #ho-meta{font-size:.9rem;color:#cbd5e1;margin-top:4px;max-width:90%}
+
+    /* Bottom panel */
+    #panel{flex-shrink:0;background:#0d0d0d;border-top:1px solid #1e1e1e}
+
+    /* Result card */
+    #card{display:none;margin:10px 12px 0;padding:12px 14px;
+          border-radius:12px;border-left:4px solid #333;background:#111}
+    #rc-carrier{font-size:.68rem;font-weight:700;opacity:.6;margin-bottom:3px;letter-spacing:.06em}
+    #rc-id     {font-size:1.1rem;font-weight:800;word-break:break-all}
+    #rc-meta   {font-size:.62rem;color:#555;margin-top:3px}
+
+    /* Idle hint */
+    #hint{font-size:.74rem;color:#444;text-align:center;padding:10px 14px 0}
+
+    /* Buttons */
+    #actions{display:flex;gap:8px;padding:10px 12px 12px}
+    .btn{flex:1;padding:13px 6px;border-radius:12px;border:none;
+         font-size:.82rem;font-weight:700;cursor:pointer;transition:.15s;
+         -webkit-tap-highlight-color:transparent}
+    #btn-left {background:#111;color:#555;border:1.5px solid #252525}
+    #btn-right{background:#0d2e0d;color:#22c55e;border:1.5px solid #1a5c1a}
+    #btn-right:disabled{opacity:.35;cursor:default}
+
+    /* Debug */
+    #dbg{font-size:.72rem;color:#aaa;font-family:monospace;
+         padding:5px 14px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+         background:#050505;border-top:1px solid #1a1a1a}
+
+    /* Loader */
+    #loader{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;
+            align-items:center;justify-content:center;gap:14px;z-index:999}
+    #loader p{font-size:.85rem;color:#555}
+    .spin{width:32px;height:32px;border:3px solid #222;border-top-color:#22c55e;
+          border-radius:50%;animation:sp .8s linear infinite}
+    @keyframes sp{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+
+<div id="loader"><div class="spin"></div><p id="loader-msg">Starting…</p></div>
+
+<div id="hdr">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e"
+       stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="3" width="18" height="18" rx="2"/>
+    <path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
+  </svg>
+  <h1>Label Scanner</h1>
+</div>
+
+<div id="vf">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="cv"></canvas>
+
+  <svg id="quad-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <polygon id="qfill" points="10,8 90,8 90,92 10,92"/>
+    <polygon id="qline" points="10,8 90,8 90,92 10,92"/>
+  </svg>
+
+  <div id="handles">
+    <div class="hdl" data-i="0"></div>
+    <div class="hdl" data-i="1"></div>
+    <div class="hdl" data-i="2"></div>
+    <div class="hdl" data-i="3"></div>
+  </div>
+
+  <div id="badge">Scanning…</div>
+
+  <div id="hit-overlay">
+    <div id="ho-check">✓</div>
+    <div id="ho-carrier">—</div>
+    <div id="ho-id">—</div>
+    <div id="ho-meta"></div>
+  </div>
+</div>
+
+<div id="panel">
+  <div id="hint">Point camera at a shipping label</div>
+  <div id="card">
+    <div id="rc-carrier">—</div>
+    <div id="rc-id">—</div>
+    <div id="rc-meta"></div>
+  </div>
+  <div id="actions">
+    <button class="btn" id="btn-left"  onclick="leftBtn()">Redo</button>
+    <button class="btn" id="btn-right" onclick="rightBtn()">Confirm</button>
+  </div>
+  <div id="dbg">initialising…</div>
+</div>
+
+<!-- no OpenCV — pure JS quad detection to avoid WASM conflicts -->
+
+<script>
+'use strict';
+// ─────────────────────────────────────────────────────────────────────────────
+// CARRIER PATTERNS
+// ─────────────────────────────────────────────────────────────────────────────
+const CARRIERS=[
+  {name:'UPS',              re:/\b(1Z[0-9A-Z]{16})\b/i,              color:'#60a5fa'},
+  {name:'DHL Express',      re:/\b(JD\d{18})\b/,                     color:'#facc15'},
+  {name:'DHL Express',      re:/\b(JJD\d{10,13}|JVGL\d{10,13})\b/i, color:'#facc15'},
+  {name:'DHL eCommerce',    re:/\b(GM[0-9A-Z]{16,32})\b/i,           color:'#fbbf24'},
+  {name:'Canada Post',      re:/\b([A-Z]{2}\d{9}[A-Z]{2})\b/,       color:'#ef4444'},
+  {name:'USPS',             re:/\b([A-Z]{2}\d{8}US)\b/,              color:'#6366f1'},
+  {name:'USPS',             re:/\b((94|93|92|91|70)\d{18,20})\b/,   color:'#6366f1'},
+  {name:'Amazon Logistics', re:/\b(TBA\d{9,15})\b/i,                 color:'#f59e0b'},
+  {name:'Canpar',           re:/\b([CDKLSUXZ]\d{21})\b/,             color:'#10b981'},
+  {name:'Purolator',        re:/\b([A-Z]{3}\d{9})\b/,                color:'#a78bfa'},
+  {name:'Loomis Express',   re:/\b([A-Z]{3}\d{8})\b/,                color:'#f472b6'},
+  {name:'Purolator',        re:/\b([0-5]\d{11})\b/,                  color:'#a78bfa'},
+  {name:'Canada Post',      re:/\b(\d{16})\b/,                       color:'#ef4444'},
+  {name:'GLS Canada',       re:/\b([6-9]\d{11})\b/,                  color:'#34d399'},
+  {name:'FedEx',            re:/\b(\d{20}|\d{15}|\d{12})\b/,        color:'#fb923c'},
+  {name:'DHL',              re:/\b(\d{10})\b/,                       color:'#fde68a'},
+  {name:'Nationex',         re:/\b(\d{11}|\d{9})\b/,                 color:'#67e8f9'},
+];
+const norm=s=>s.replace(/[\s\u00a0\-]/g,'');
+function matchCarrier(raw){
+  for(const c of CARRIERS){const m=raw.match(c.re);if(m)return{carrier:c.name,id:m[1],color:c.color,raw};}
+  return null;
+}
+function tryMatch(raw){return matchCarrier(raw)||matchCarrier(norm(raw));}
+
+// Generic "does this look like a tracking number?" test, used when no known
+// carrier matched. Lets us tell a real tracking ID (unknown carrier) apart
+// from random product/QR barcodes so we don't stop the scan for those.
+function looksLikeTracking(raw){
+  const s=norm(raw).toUpperCase();
+  if(!/^[A-Z0-9]+$/.test(s)) return false;          // URLs, symbols → not tracking
+  if(s.length<11||s.length>35) return false;
+  const digits=(s.match(/\d/g)||[]).length;
+  if(/^\d+$/.test(s)){                              // all digits
+    if([8,12,13].includes(s.length)) return false; // EAN-8/UPC-A/EAN-13 products
+    return s.length>=11;
+  }
+  return digits>=6;                                 // alphanumeric tracking codes
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DOM REFS
+// ─────────────────────────────────────────────────────────────────────────────
+const video  =document.getElementById('video');
+const canvas =document.getElementById('cv');
+const ctx    =canvas.getContext('2d');
+const svgEl  =document.getElementById('quad-svg');
+const badge  =document.getElementById('badge');
+const card   =document.getElementById('card');
+const hint   =document.getElementById('hint');
+const dbgEl  =document.getElementById('dbg');
+const btnL   =document.getElementById('btn-left');
+const btnR   =document.getElementById('btn-right');
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────────────────────────────────────
+// mode: 'scan' | 'manual' | 'done'
+let mode='scan', lastResult=null, scanFrozen=false;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BARCODE ENGINE
+// ─────────────────────────────────────────────────────────────────────────────
+let barcodeDetector=null, zbarReady=false, scanEngine='none';
+let scanBusy=false, scanTick=0;
+const SCAN_EVERY=2;
+
+async function loadZBar(){
+  return new Promise(res=>{
+    if(window.ZBarWasm){res(true);return;}
+    const s=document.createElement('script');
+    s.type='module';
+    s.textContent=`import{scanImageData}from'https://cdn.jsdelivr.net/npm/@undecaf/zbar-wasm@0.9.15/dist/main.js';
+window._zbarScan=scanImageData;window.ZBarWasm=true;document.dispatchEvent(new Event('zbar-ready'));`;
+    document.addEventListener('zbar-ready',()=>res(true),{once:true});
+    setTimeout(()=>res(false),10000);
+    document.head.appendChild(s);
+  });
+}
+
+async function initScanner(){
+  dbgEl.textContent='checking barcode engine…';
+  if('BarcodeDetector' in window){
+    try{
+      const sup=await BarcodeDetector.getSupportedFormats();
+      const want=['code_128','code_39','pdf417','qr_code','data_matrix','ean_13','ean_8','itf','upc_a','upc_e'];
+      const fmts=want.filter(f=>sup.includes(f));
+      barcodeDetector=new BarcodeDetector({formats:fmts.length?fmts:sup});
+      scanEngine='native';
+      dbgEl.textContent='engine: Native BarcodeDetector (' +(fmts.length||sup.length)+' formats) ✓';
+      loadZBar().then(ok=>{if(ok){zbarReady=true;}});
+      return;
+    }catch(e){dbgEl.textContent='BarcodeDetector failed: '+e.message;}
+  } else {
+    dbgEl.textContent='No BarcodeDetector — loading ZBar…';
+  }
+  const ok=await loadZBar();
+  if(ok){zbarReady=true;scanEngine='zbar';dbgEl.textContent='engine: ZBar WASM ✓';}
+  else{scanEngine='none';dbgEl.textContent='⚠ No barcode engine available';}
+}
+
+async function scanCanvas(c){
+  const out=[];
+  try{
+    if(barcodeDetector){
+      const bm=await createImageBitmap(c);
+      const rs=await barcodeDetector.detect(bm);bm.close();
+      out.push(...rs.map(r=>r.rawValue||'').filter(Boolean));
+    }
+    if(!out.length&&zbarReady&&window._zbarScan){
+      const id=c.getContext('2d').getImageData(0,0,c.width,c.height);
+      const sy=await window._zbarScan(id);
+      out.push(...sy.map(s=>s.decode()).filter(Boolean));
+    }
+  }catch(_){}
+  return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CAMERA + TICK
+// ─────────────────────────────────────────────────────────────────────────────
+async function startCamera(){
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false
+    });
+    video.srcObject=stream;
+    await new Promise(r=>video.onloadedmetadata=r);
+    await video.play();
+    canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+    document.getElementById('loader').style.display='none';
+    _actSig=''; updateActions();   // start in "Manual only" (nothing detected yet)
+    requestAnimationFrame(tick);
+  }catch(e){
+    document.getElementById('loader-msg').textContent='Camera error: '+e.message;
+  }
+}
+
+function tick(){
+  requestAnimationFrame(tick);
+  if(video.readyState<2) return;
+  ctx.drawImage(video,0,0,canvas.width,canvas.height);
+  if(scanFrozen) return;
+  scanTick++;
+  if(scanTick%SCAN_EVERY===0 && scanEngine!=='none') doBarcodeScan();
+  if(scanTick%10===0 && mode==='scan') doQuadDetect();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LIVE BARCODE SCAN
+// ─────────────────────────────────────────────────────────────────────────────
+let scanAttempts=0;
+async function doBarcodeScan(){
+  if(scanBusy||scanFrozen||scanEngine==='none') return;
+  if(video.readyState<2) return;
+  scanBusy=true;
+  try{
+    scanAttempts++;
+    let raws=[];
+
+    // ── Native BarcodeDetector: pass video element directly (most reliable) ──
+    if(barcodeDetector){
+      try{
+        const res=await barcodeDetector.detect(video);
+        raws=res.map(r=>r.rawValue||'').filter(Boolean);
+      }catch(e){ dbgEl.textContent='detect err: '+e.message; }
+    }
+
+    // ── ZBar: draw current frame to canvas, then scan ──
+    if(!raws.length && zbarReady && window._zbarScan){
+      try{
+        const W=video.videoWidth||canvas.width;
+        const H=video.videoHeight||canvas.height;
+        const tmp=document.createElement('canvas');
+        tmp.width=W; tmp.height=H;
+        tmp.getContext('2d').drawImage(video,0,0,W,H);
+        const id=tmp.getContext('2d').getImageData(0,0,W,H);
+        const sy=await window._zbarScan(id);
+        raws=sy.map(s=>s.decode()).filter(Boolean);
+      }catch(e){ dbgEl.textContent='zbar err: '+e.message; }
+    }
+
+    if(scanFrozen) return;
+
+    dbgEl.textContent=`[${scanAttempts}] ${scanEngine} — `+(raws.length?'raw: '+raws[0]:'no barcode');
+
+    if(!raws.length) return;
+
+    let hit=null;
+    for(const r of raws){hit=tryMatch(r);if(hit)break;}
+    if(!hit){
+      // No known carrier — only stop if it still looks like a tracking ID
+      const cand=raws.find(looksLikeTracking);
+      if(cand) hit={carrier:'Unknown carrier',id:norm(cand),color:'#f59e0b',raw:cand,unknown:true};
+    }
+    if(!hit){ dbgEl.textContent=`[${scanAttempts}] ${scanEngine} — not a tracking ID, ignoring`; return; }
+    onResult(hit,'barcode');
+  }finally{
+    scanBusy=false;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// QUAD DETECTION  — edge projection method (no OpenCV, no WASM conflicts)
+// Projects Sobel edges onto rows/cols to find label boundary lines,
+// then validates size + aspect ratio before showing the quad.
+// ─────────────────────────────────────────────────────────────────────────────
+let smoothed=null, missCount=0;
+const MISS_HIDE=4;
+
+function doQuadDetect(){
+  if(!canvas.width||!canvas.height) return;
+  try{
+    const S=0.2;
+    const w=Math.round(canvas.width*S), h=Math.round(canvas.height*S);
+    const tmp=document.createElement('canvas');
+    tmp.width=w; tmp.height=h;
+    tmp.getContext('2d').drawImage(canvas,0,0,w,h);
+    const {data:d}=tmp.getContext('2d').getImageData(0,0,w,h);
+
+    // Grayscale
+    const N=w*h;
+    const gr=new Uint8Array(N);
+    for(let i=0;i<N;i++) gr[i]=(.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2])|0;
+
+    // Brightness threshold: keep only genuinely bright pixels (white label).
+    // Use Otsu, but push it up toward the bright end so dull concrete/desk
+    // doesn't qualify — the paper label is the brightest thing in frame.
+    const hist=new Int32Array(256);
+    for(const v of gr) hist[v]++;
+    let sumAll=0; for(let i=0;i<256;i++) sumAll+=i*hist[i];
+    let wB=0,sumB=0,bestVar=0,otsu=128;
+    for(let i=0;i<256;i++){
+      wB+=hist[i]; if(!wB) continue;
+      const wF=N-wB; if(!wF) break;
+      sumB+=i*hist[i];
+      const v=wB*wF*((sumB/wB-(sumAll-sumB)/wF)**2);
+      if(v>bestVar){bestVar=v;otsu=i;}
+    }
+    // Bias threshold upward (halfway between Otsu and white) to isolate paper
+    const thr=Math.min(245, Math.round(otsu*0.45+255*0.55));
+
+    const bin=new Uint8Array(N);
+    let brightCount=0;
+    for(let i=0;i<N;i++){ if(gr[i]>=thr){bin[i]=1;brightCount++;} }
+    if(brightCount<N*0.01){miss();return;}
+
+    // ── Connected components (union-find) over bright pixels ──
+    const lbl=new Int32Array(N).fill(-1);
+    const parent=new Int32Array(N);
+    const find=(a)=>{while(parent[a]!==a)a=parent[a]=parent[parent[a]];return a;};
+    let next=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=y*w+x; if(!bin[i])continue;
+      // check left & up neighbours
+      const nb=[];
+      if(x>0&&bin[i-1])nb.push(lbl[i-1]);
+      if(y>0&&bin[i-w])nb.push(lbl[i-w]);
+      if(!nb.length){ lbl[i]=next; parent[next]=next; next++; }
+      else{ let m=nb[0]; for(const k of nb) if(find(k)<find(m))m=k; lbl[i]=find(m); for(const k of nb) parent[find(k)]=find(m); }
+    }
+    // Aggregate component bounding boxes + pixel counts + brightness sum
+    const comp=new Map(); // root -> {x0,y0,x1,y1,n,bsum}
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=y*w+x; if(!bin[i])continue;
+      const r=find(lbl[i]);
+      let c=comp.get(r);
+      if(!c){c={x0:x,y0:y,x1:x,y1:y,n:0,bsum:0};comp.set(r,c);}
+      if(x<c.x0)c.x0=x; if(x>c.x1)c.x1=x;
+      if(y<c.y0)c.y0=y; if(y>c.y1)c.y1=y; c.n++; c.bsum+=gr[i];
+    }
+
+    // Pick the best label candidate.
+    // A paper label is SOLID (high fill), BRIGHT (white), and label-sized —
+    // not a huge floor/concrete area. So we favour brightness & fill, and
+    // penalise blobs that are too large (those are background, not a label).
+    let best=null,bestScore=0;
+    for(const c of comp.values()){
+      const bw=c.x1-c.x0+1, bh=c.y1-c.y0+1;
+      const bboxArea=bw*bh;
+      const area=bboxArea/N;
+      const fill=c.n/bboxArea;          // how rectangular/solid the blob is
+      const aspect=bw/bh;
+      const bright=(c.bsum/c.n)/255;    // mean brightness 0..1 (white paper ≈ 1)
+      if(area<0.015||area>0.55) continue; // reject tiny + huge background regions
+      if(aspect<0.2||aspect>9)  continue;
+      if(fill<0.6)              continue; // irregular bright region → reject
+      // Prefer bright + solid; mild size term so we don't pick specks,
+      // but don't reward giant regions (area capped above already).
+      const score=bright*bright*fill*Math.min(area,0.2);
+      if(score>bestScore){bestScore=score;best=c;}
+    }
+    if(!best){miss();return;}
+
+    const left=best.x0, right=best.x1, top=best.y0, bot=best.y1;
+    const qw=right-left, qh=bot-top;
+    const area=(qw*qh)/N;
+    const aspect=qw/Math.max(1,qh);
+    if(area<0.015||area>0.75){miss();return;}
+    if(aspect<0.2 ||aspect>9){miss();return;}
+
+    // ── Anti-false-positive gate ──
+    // A real label is a bright rectangle sitting on a darker background, so it
+    // should (a) not span several frame edges and (b) be clearly brighter
+    // inside than the thin ring just outside it. On a white desk / cable mess
+    // there's no border contrast → we reject and let the user go Manual.
+    let edges=0;
+    if(left<=1)edges++; if(right>=w-2)edges++; if(top<=1)edges++; if(bot>=h-2)edges++;
+    if(edges>=2){miss();return;}          // hugging the frame → background, not a label
+
+    const m=Math.max(2,Math.round(Math.min(w,h)*0.05));
+    const meanIn =regionMean(gr,w,h,left+1,top+1,right-1,bot-1);
+    const meanOut=ringMean(gr,w,h,left,top,right,bot,m);
+    if(meanIn-meanOut<16){miss();return;} // not enough border contrast
+
+    const pad=1.5;
+    const det=[
+      [Math.max(0,left /w*100-pad), Math.max(0,top/h*100-pad)],
+      [Math.min(100,right/w*100+pad),Math.max(0,top/h*100-pad)],
+      [Math.min(100,right/w*100+pad),Math.min(100,bot/h*100+pad)],
+      [Math.max(0,left /w*100-pad), Math.min(100,bot/h*100+pad)],
+    ];
+
+    missCount=0;
+    const A=0.5;
+    if(!smoothed) smoothed=det.map(p=>({x:p[0],y:p[1]}));
+    else smoothed=smoothed.map((c,i)=>({x:c.x+A*(det[i][0]-c.x),y:c.y+A*(det[i][1]-c.y)}));
+    corners=smoothed.map(p=>[p.x,p.y]);
+    updatePoly(true);
+    updateActions();           // label detected → enable Confirm
+  }catch(_){ miss(); }
+}
+
+function miss(){
+  missCount++;
+  if(missCount>=MISS_HIDE){
+    svgEl.classList.remove('detected'); smoothed=null;
+    updateActions();           // no label → Manual only
+  }
+}
+
+// mean brightness inside a rectangle
+function regionMean(gr,w,h,x0,y0,x1,y1){
+  x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(w-1,x1);y1=Math.min(h-1,y1);
+  let s=0,n=0;
+  for(let y=y0;y<=y1;y+=2)for(let x=x0;x<=x1;x+=2){s+=gr[y*w+x];n++;}
+  return n?s/n:0;
+}
+// mean brightness of the ring band just OUTSIDE a rectangle
+function ringMean(gr,w,h,x0,y0,x1,y1,m){
+  let s=0,n=0;
+  for(let y=Math.max(0,y0-m);y<=Math.min(h-1,y1+m);y++){
+    for(let x=Math.max(0,x0-m);x<=Math.min(w-1,x1+m);x++){
+      if(x>=x0&&x<=x1&&y>=y0&&y<=y1) continue; // skip inside
+      s+=gr[y*w+x];n++;
+    }
+  }
+  return n?s/n:0;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// QUAD  (SVG viewBox 0 0 100 100)
+// ─────────────────────────────────────────────────────────────────────────────
+let corners=[[10,8],[90,8],[90,92],[10,92]];
+
+const handlesEl=document.getElementById('handles');
+
+function updatePoly(detected){
+  const pts=corners.map(([x,y])=>`${x},${y}`).join(' ');
+  document.getElementById('qfill').setAttribute('points',pts);
+  document.getElementById('qline').setAttribute('points',pts);
+  if(detected) svgEl.classList.add('detected');
+  positionHandles();
+}
+
+function positionHandles(){
+  handlesEl.querySelectorAll('.hdl').forEach(el=>{
+    const i=+el.dataset.i;
+    el.style.left=corners[i][0]+'%';
+    el.style.top =corners[i][1]+'%';
+  });
+}
+
+function labelDetected(){ return svgEl.classList.contains('detected'); }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ACTION BAR  — buttons depend on state
+//   • barcode/label found        → [Redo] [Confirm]
+//   • scanning, label detected    → [Redo] [Confirm]   (Confirm = crop+OCR)
+//   • scanning, nothing detected  → [Manual] only       (no Confirm)
+//   • manual ROI                  → [Cancel] [Confirm]  (Confirm = crop+OCR)
+// ─────────────────────────────────────────────────────────────────────────────
+let _actSig='';
+function updateActions(){
+  let lShow=true,rShow=true,lTxt='Redo',rTxt='Confirm';
+  if(mode==='done'){ lTxt='Redo'; rTxt='Confirm'; }
+  else if(mode==='manual'){ lTxt='Cancel'; rTxt='Confirm'; }
+  else { // scan
+    if(labelDetected()){ lTxt='Redo'; rTxt='Confirm'; }
+    else { lTxt='Manual'; rShow=false; }
+  }
+  const sig=mode+'|'+lTxt+'|'+rShow+rTxt;
+  if(sig===_actSig) return;
+  _actSig=sig;
+  btnL.style.display=lShow?'':'none'; btnL.textContent=lTxt;
+  btnR.style.display=rShow?'':'none'; btnR.textContent=rTxt;
+  btnR.disabled=false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UI STATE MACHINE
+// ─────────────────────────────────────────────────────────────────────────────
+function setScanning(){
+  mode='scan'; scanFrozen=false; lastResult=null; smoothed=null; missCount=0;
+  svgEl.setAttribute('class','');   // removes 'detected','done','manual'
+  badge.textContent='Scanning…'; badge.className='';
+  dbgEl.textContent='scanning…';
+  card.style.display='none'; hint.style.display='block';
+  handlesEl.classList.remove('show');
+  document.getElementById('hit-overlay').classList.remove('show','unknown');
+  corners=[[10,8],[90,8],[90,92],[10,92]]; updatePoly(false);
+  _actSig=''; updateActions();
+}
+
+function enterManual(){
+  mode='manual'; scanFrozen=true;
+  svgEl.setAttribute('class','manual');
+  badge.textContent='Drag the corners onto the label'; badge.className='manual';
+  hint.style.display='none';
+  handlesEl.classList.add('show');
+  corners=[[22,28],[78,28],[78,72],[22,72]]; updatePoly(false);
+  _actSig=''; updateActions();
+}
+
+function setFound(hit, source){
+  mode='done'; scanFrozen=true; lastResult={...hit,source};
+  svgEl.setAttribute('class','done');
+  handlesEl.classList.remove('show');
+  const unknown=!!hit.unknown;
+  const via=source==='barcode'?'via barcode':'via OCR';
+  const meta=unknown
+    ? `Tracking ID found ${via}, but carrier is unknown — Confirm if correct, or Redo`
+    : `${hit.carrier} tracking ID found ${via} — Confirm to continue`;
+
+  badge.textContent=unknown?'Unknown carrier':hit.carrier; badge.className='found';
+  card.style.display='block';
+  card.style.borderLeftColor=hit.color||'#555';
+  document.getElementById('rc-carrier').textContent=hit.carrier;
+  document.getElementById('rc-id').textContent=hit.id||hit.raw||'—';
+  document.getElementById('rc-id').style.color=hit.color||'#fff';
+  document.getElementById('rc-meta').textContent=meta;
+  hint.style.display='none';
+
+  // Prominent overlay on the video so the ID is impossible to miss
+  document.getElementById('ho-carrier').textContent=hit.carrier;
+  const idEl=document.getElementById('ho-id');
+  idEl.textContent=hit.id||hit.raw||'—';
+  idEl.style.color='#fff';
+  document.getElementById('ho-meta').textContent=meta;
+  document.getElementById('ho-check').textContent=unknown?'?':'✓';
+  const ov=document.getElementById('hit-overlay');
+  ov.classList.toggle('unknown',unknown);
+  ov.classList.add('show');
+
+  _actSig=''; updateActions();
+}
+
+function onResult(hit,source){
+  if(mode==='done') return;
+  setFound(hit,source);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MANUAL CORNER DRAGGING
+// ─────────────────────────────────────────────────────────────────────────────
+let dragI=-1;
+const vfEl=document.getElementById('vf');
+handlesEl.addEventListener('pointerdown',e=>{
+  if(!e.target.classList.contains('hdl')) return;
+  dragI=+e.target.dataset.i;
+  try{e.target.setPointerCapture(e.pointerId);}catch(_){}
+  e.preventDefault();
+});
+window.addEventListener('pointermove',e=>{
+  if(dragI<0) return;
+  const r=vfEl.getBoundingClientRect();
+  let x=(e.clientX-r.left)/r.width*100, y=(e.clientY-r.top)/r.height*100;
+  x=Math.max(0,Math.min(100,x)); y=Math.max(0,Math.min(100,y));
+  corners[dragI]=[x,y]; updatePoly(false);
+});
+window.addEventListener('pointerup',()=>{ dragI=-1; });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BUTTON HANDLERS
+// ─────────────────────────────────────────────────────────────────────────────
+function leftBtn(){
+  if(mode==='scan' && !labelDetected()){ enterManual(); return; }  // Manual
+  setScanning();                                                    // Redo / Cancel
+}
+
+async function rightBtn(){
+  if(mode==='done'){                               // Confirm → next step
+    badge.textContent='Done — reloading…';
+    setTimeout(()=>location.reload(),500);
+    return;
+  }
+  // Confirm from scanning(label detected) or manual → warp + OCR
+  handlesEl.classList.remove('show');
+  btnR.disabled=true; btnR.textContent='Reading…';
+  scanFrozen=true;
+  badge.textContent='Reading label…'; badge.className='manual';
+  try{
+    const W=canvas.width,H=canvas.height;
+    const pts=corners.map(([fx,fy])=>({x:fx/100*W,y:fy/100*H}));
+    const [tl,tr,br,bl]=pts;
+    const outW=Math.max(400,Math.round(Math.max(Math.hypot(tr.x-tl.x,tr.y-tl.y),Math.hypot(br.x-bl.x,br.y-bl.y))));
+    const outH=Math.max(300,Math.round(Math.max(Math.hypot(bl.x-tl.x,bl.y-tl.y),Math.hypot(br.x-tr.x,br.y-tr.y))));
+    const warped=warpPerspective(canvas,[tl,tr,br,bl],outW,outH);
+
+    // barcode on crop
+    const raws=await scanCanvas(warped);
+    for(const r of raws){const hit=tryMatch(r);if(hit){onResult(hit,'barcode');return;}}
+    const cand=raws.find(looksLikeTracking);
+    if(cand){onResult({carrier:'Unknown carrier',id:norm(cand),color:'#f59e0b',raw:cand,unknown:true},'barcode');return;}
+
+    // OCR
+    badge.textContent='OCR…';
+    const hit=await runOCR(warped);
+    if(hit) onResult(hit,'ocr');
+    else{badge.textContent='Nothing found — try again';badge.className='';scanFrozen=false;}
+  }catch(err){
+    dbgEl.textContent='Err: '+err.message;
+    badge.textContent='Error'; badge.className=''; scanFrozen=false;
+  }finally{
+    btnR.disabled=false; btnR.textContent='Confirm';
+    // If nothing was found, drop back to scanning (no Confirm, Manual only)
+    if(mode!=='done'){
+      mode='scan'; scanFrozen=false;
+      svgEl.setAttribute('class',''); handlesEl.classList.remove('show');
+      smoothed=null; missCount=0;
+      _actSig=''; updateActions();
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PERSPECTIVE WARP
+// ─────────────────────────────────────────────────────────────────────────────
+function solve3(M,v){
+  const m=M.map((r,i)=>[...r,v[i]]);
+  for(let i=0;i<3;i++){
+    let mx=i;for(let j=i+1;j<3;j++) if(Math.abs(m[j][i])>Math.abs(m[mx][i])) mx=j;
+    [m[i],m[mx]]=[m[mx],m[i]];
+    for(let j=i+1;j<3;j++){const f=m[j][i]/m[i][i];for(let k=i;k<=3;k++) m[j][k]-=f*m[i][k];}
+  }
+  const x=[0,0,0];
+  for(let i=2;i>=0;i--){x[i]=m[i][3];for(let j=i+1;j<3;j++) x[i]-=m[i][j]*x[j];x[i]/=m[i][i];}
+  return x;
+}
+function warpPerspective(src,pts,outW,outH){
+  const [p0,p1,p2,p3]=pts;
+  const dst=document.createElement('canvas');dst.width=outW;dst.height=outH;
+  const g=dst.getContext('2d');
+  for(let i=0;i<150;i++){
+    const t0=i/150,t1=(i+1)/150;
+    const lx0=p0.x+(p3.x-p0.x)*t0,ly0=p0.y+(p3.y-p0.y)*t0;
+    const rx0=p1.x+(p2.x-p1.x)*t0,ry0=p1.y+(p2.y-p1.y)*t0;
+    const lx1=p0.x+(p3.x-p0.x)*t1,ly1=p0.y+(p3.y-p0.y)*t1;
+    const dy0=t0*outH,dy1=t1*outH;
+    const M=[[lx0,ly0,1],[rx0,ry0,1],[lx1,ly1,1]];
+    const [a,c,e]=solve3(M,[0,outW,0]);
+    const [b,d,f]=solve3(M,[dy0,dy0,dy1]);
+    g.save();g.beginPath();g.rect(0,dy0,outW,dy1-dy0+1);g.clip();
+    g.setTransform(a,b,c,d,e,f);g.drawImage(src,0,0);g.restore();
+  }
+  return dst;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OCR  (Tesseract — lazy loaded on demand)
+// ─────────────────────────────────────────────────────────────────────────────
+let ocrWorker=null;
+async function getOCRWorker(){
+  if(ocrWorker) return ocrWorker;
+  if(!window.Tesseract){
+    await new Promise((res,rej)=>{
+      const s=document.createElement('script');
+      s.src='https://unpkg.com/tesseract.js@5.1.0/dist/tesseract.min.js';
+      s.onload=res;s.onerror=rej;document.head.appendChild(s);
+    });
+  }
+  ocrWorker=await Tesseract.createWorker('eng',1,{
+    workerPath:'https://unpkg.com/tesseract.js@5.1.0/dist/worker.min.js',
+    langPath:'https://tessdata.projectnaptha.com/4.0.0',
+    corePath:'https://unpkg.com/tesseract.js-core@5.1.0/tesseract-core-simd-lstm.wasm.js',
+    logger:m=>{if(m.status==='recognizing text') dbgEl.textContent='OCR '+Math.round(m.progress*100)+'%';}
+  });
+  await ocrWorker.setParameters({
+    tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz -:#.',
+    preserve_interword_spaces:'1'
+  });
+  return ocrWorker;
+}
+function enhance(src){
+  const c=document.createElement('canvas');c.width=src.width;c.height=src.height;
+  const g=c.getContext('2d');g.drawImage(src,0,0);
+  const id=g.getImageData(0,0,c.width,c.height),d=id.data;
+  let lo=255,hi=0;
+  for(let i=0;i<d.length;i+=4){const v=.299*d[i]+.587*d[i+1]+.114*d[i+2];if(v<lo)lo=v;if(v>hi)hi=v;}
+  const rng=hi-lo||1;
+  for(let i=0;i<d.length;i+=4){const v=Math.round(((.299*d[i]+.587*d[i+1]+.114*d[i+2])-lo)/rng*255);d[i]=d[i+1]=d[i+2]=v;}
+  g.putImageData(id,0,0);return c;
+}
+async function runOCR(src){
+  const w=await getOCRWorker();
+  for(const v of [src,enhance(src)]){
+    const{data:{text}}=await w.recognize(v);
+    const lines=text.split(/[\n\r]+/).map(l=>l.trim()).filter(Boolean);
+    for(const line of lines){
+      const h=tryMatch(line.replace(/\s+/g,''));if(h)return h;
+      const toks=line.split(/\s+/);
+      for(let s=0;s<toks.length;s++)
+        for(let e=s+1;e<=toks.length;e++){const h2=tryMatch(toks.slice(s,e).join(''));if(h2)return h2;}
+    }
+    const flat=text.replace(/\s+/g,' ').trim();
+    if(flat.length>8) return{carrier:'OCR text (review)',id:flat.slice(0,120),color:'#aaa',raw:flat};
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BOOT
+// ─────────────────────────────────────────────────────────────────────────────
+async function initApp(){
+  await initScanner();
+  await startCamera();
+}
+initApp();
+</script>
+</body>
+</html>
