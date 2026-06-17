@@ -2,8 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover"/>
   <title>Label Scanner</title>
+
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.json"/>
+  <meta name="theme-color" content="#0d0d0d"/>
+  <link rel="icon" type="image/png" href="icons/icon-192.png"/>
+  <!-- iOS standalone support -->
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="Scanner"/>
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png"/>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{background:#000;color:#fff;font-family:system-ui,sans-serif;
@@ -13,6 +23,10 @@
     #hdr{display:flex;align-items:center;gap:10px;padding:10px 14px;
          background:#111;border-bottom:1px solid #1e1e1e;flex-shrink:0}
     #hdr h1{font-size:.95rem;font-weight:700}
+    #install-btn{display:none;margin-left:auto;padding:6px 14px;border-radius:8px;
+      border:1.5px solid #1a5c1a;background:#0d2e0d;color:#22c55e;font-size:.78rem;
+      font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
+    #install-btn.show{display:inline-block}
 
     /* Viewfinder */
     #vf{position:relative;flex:1;overflow:hidden;background:#000;touch-action:none}
@@ -115,6 +129,7 @@
     <path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
   </svg>
   <h1>Label Scanner</h1>
+  <button id="install-btn" onclick="doInstall()">Install</button>
 </div>
 
 <div id="vf">
@@ -803,6 +818,32 @@ async function initApp(){
   await startCamera();
 }
 initApp();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PWA: service worker + install prompt
+// ─────────────────────────────────────────────────────────────────────────────
+let deferredPrompt=null;
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW reg failed',e));
+  });
+}
+window.addEventListener('beforeinstallprompt',(e)=>{
+  e.preventDefault();
+  deferredPrompt=e;
+  document.getElementById('install-btn').classList.add('show');
+});
+window.addEventListener('appinstalled',()=>{
+  deferredPrompt=null;
+  document.getElementById('install-btn').classList.remove('show');
+});
+async function doInstall(){
+  if(!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt=null;
+  document.getElementById('install-btn').classList.remove('show');
+}
 </script>
 </body>
 </html>

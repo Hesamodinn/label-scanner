@@ -12,6 +12,17 @@ phone camera at a parcel and it will:
 When a tracking ID is recognized, a large confirmation overlay shows the carrier and
 ID, and the user can **Confirm** or **Redo**.
 
+## Installable PWA
+
+The app is a Progressive Web App: it can be installed to a phone or desktop home
+screen and launches full-screen like a native app.
+
+- `manifest.json` — app name, icons, and `display: standalone`.
+- `sw.js` — service worker that precaches the app shell (instant launch + offline)
+  and runtime-caches the OCR/barcode libraries after first online use.
+- On Android/desktop Chrome/Edge an **Install** button appears in the header; on iOS
+  use Safari's **Share → Add to Home Screen** (camera in standalone needs iOS 16.4+).
+
 ## Project layout
 
 | File | Purpose |
