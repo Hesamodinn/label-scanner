@@ -68,3 +68,15 @@ A dedicated SSH deploy key authorizes the GitHub runner to reach the VM. Add the
 
 The host and user (`hesam@35.202.156.138`) and web root are set in the workflow `env`.
 Trigger a deploy with a push to `main` or via **Actions → Deploy to VM → Run workflow**.
+
+### Manual deploy (no CI)
+
+If GitHub Actions is unavailable (e.g. billing on a private repo), deploy directly
+from your machine with the same deploy key:
+
+```powershell
+.\deploy.ps1
+```
+
+This `scp`s the static files to the VM web root. Requires the `~/.ssh/packet_deploy`
+key (already authorized on the VM).
