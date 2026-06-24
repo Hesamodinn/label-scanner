@@ -1,0 +1,40 @@
+name: Deploy to VM
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vm
+  cancel-in-progress: true
+
+env:
+  VM_HOST: 35.202.156.138
+  VM_USER: hesam
+  WEB_ROOT: /var/www/label-scanner/
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load SSH deploy key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VM_SSH_KEY }}
+
+      - name: Trust VM host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts
+
+      - name: Stage static files
+        run: |
+          rm -rf _site && mkdir -p _site
+          cp -r index.html manifest.json sw.js icons _site/
+
+      - name: Deploy with rsync
+        run: |
+          rsync -az --delete _site/ "$VM_USER@$VM_HOST:$WEB_ROOT"

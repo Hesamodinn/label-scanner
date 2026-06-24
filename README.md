@@ -29,8 +29,8 @@ screen and launches full-screen like a native app.
 |------|---------|
 | `index.html` | The entire app (HTML, CSS, JS — no build step). |
 | `serve.py` | Local HTTPS dev server (camera APIs require a secure context). |
-| `staticwebapp.config.json` | Azure Static Web Apps routing + headers. |
-| `.github/workflows/azure-static-web-apps.yml` | CI/CD: deploys to Azure on every push to `main`. |
+| `deploy/nginx-scanner.conf` | nginx site config for `packet.droplab.co`. |
+| `.github/workflows/deploy-vm.yml` | CI/CD: rsyncs static files to the GCP VM on every push to `main`. |
 
 ## Run locally
 
@@ -50,15 +50,21 @@ Wi-Fi network and accept the self-signed certificate warning.
 > openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365 -subj "/CN=localhost"
 > ```
 
-## Deployment (Azure Static Web Apps)
+## Deployment (GCP VM + nginx)
 
-This repo deploys automatically to **Azure Static Web Apps** via GitHub Actions.
+The app is served by **nginx** on a GCP VM at **https://packet.droplab.co** (HTTPS via
+Let's Encrypt / certbot). Static files live in `/var/www/label-scanner/`.
 
-1. In the [Azure Portal](https://portal.azure.com), create a **Static Web App**
-   (free plan), choose **Other** as the deployment source to get a **deployment token**.
-2. In the GitHub repo: **Settings → Secrets and variables → Actions → New repository
-   secret**, name it `AZURE_STATIC_WEB_APPS_API_TOKEN`, and paste the token.
-3. Push to `main`. The workflow builds nothing (static files) and uploads the repo
-   root, then publishes to your Azure URL (e.g. `https://<name>.azurestaticapps.net`).
+Every push to `main` triggers `.github/workflows/deploy-vm.yml`, which `rsync`s the
+static files (`index.html`, `manifest.json`, `sw.js`, `icons/`) to the VM over SSH.
 
-Pull requests get their own temporary preview environment automatically.
+### One-time setup
+
+A dedicated SSH deploy key authorizes the GitHub runner to reach the VM. Add the
+**private key** as a repo secret:
+
+1. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**.
+2. Name: `VM_SSH_KEY`, value: the contents of the private key (`~/.ssh/packet_deploy`).
+
+The host and user (`hesam@35.202.156.138`) and web root are set in the workflow `env`.
+Trigger a deploy with a push to `main` or via **Actions → Deploy to VM → Run workflow**.
